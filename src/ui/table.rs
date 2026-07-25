@@ -1,4 +1,4 @@
-//! 隧道列表表格渲染。
+//! 隧道列表表格渲染（数据来自 daemon 的 TunnelView 快照）。
 
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -6,26 +6,25 @@ use ratatui::text::Text;
 use ratatui::widgets::{Block, Borders, Cell, Row, Table, TableState};
 use ratatui::Frame;
 
-use crate::manager::Manager;
-use crate::tunnel::{Tunnel, TunnelState};
+use crate::ipc::TunnelView;
 
-/// 状态对应的颜色。
-fn state_color(state: &TunnelState) -> Color {
+/// 状态标签对应的颜色。
+pub fn state_color(state: &str) -> Color {
     match state {
-        TunnelState::Connected => Color::Green,
-        TunnelState::Starting => Color::Yellow,
-        TunnelState::Reconnecting => Color::Magenta,
-        TunnelState::Stopped => Color::DarkGray,
-        TunnelState::Error(_) => Color::Red,
+        "Connected" => Color::Green,
+        "Starting" => Color::Yellow,
+        "Reconnecting" => Color::Magenta,
+        "Stopped" => Color::DarkGray,
+        "Error" => Color::Red,
+        _ => Color::Gray,
     }
 }
 
-/// 把 uptime 格式化成 `1h02m` / `03m12s` / `08s`。
-fn fmt_uptime(t: &Tunnel) -> String {
-    match t.uptime() {
+/// 把 uptime 秒数格式化成 `1h02m` / `03m12s` / `08s` / `-`。
+pub fn fmt_uptime(secs: Option<u64>) -> String {
+    match secs {
         None => "-".to_string(),
-        Some(d) => {
-            let secs = d.as_secs();
+        Some(secs) => {
             let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
             if h > 0 {
                 format!("{h}h{m:02}m")
@@ -38,7 +37,7 @@ fn fmt_uptime(t: &Tunnel) -> String {
     }
 }
 
-pub fn render(f: &mut Frame, area: Rect, mgr: &Manager, state: &mut TableState) {
+pub fn render(f: &mut Frame, area: Rect, tunnels: &[TunnelView], state: &mut TableState) {
     let header = Row::new(vec![
         Cell::from("Name"),
         Cell::from("SSH Host"),
@@ -54,23 +53,22 @@ pub fn render(f: &mut Frame, area: Rect, mgr: &Manager, state: &mut TableState) 
             .add_modifier(Modifier::BOLD),
     );
 
-    let rows: Vec<Row> = mgr
-        .tunnels
+    let rows: Vec<Row> = tunnels
         .iter()
         .map(|t| {
             let color = state_color(&t.state);
             let pid = t.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
             Row::new(vec![
-                Cell::from(t.config.name.clone()),
-                Cell::from(t.config.ssh_host.clone()),
-                Cell::from(t.config.route_summary()),
+                Cell::from(t.name.clone()),
+                Cell::from(t.ssh_host.clone()),
+                Cell::from(t.route.clone()),
                 Cell::from(Text::styled(
-                    t.state.label().to_string(),
+                    t.state.clone(),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 )),
                 Cell::from(pid),
                 Cell::from(t.restarts.to_string()),
-                Cell::from(fmt_uptime(t)),
+                Cell::from(fmt_uptime(t.uptime_secs)),
             ])
         })
         .collect();

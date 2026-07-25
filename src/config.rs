@@ -49,8 +49,17 @@ impl TunnelConfig {
 
     /// 校验字段是否可用于建隧道；返回第一条错误信息。
     pub fn validate(&self) -> std::result::Result<(), String> {
-        if self.name.trim().is_empty() {
+        let name = self.name.trim();
+        if name.is_empty() {
             return Err("name 不能为空".into());
+        }
+        // name 会作为 ssh 进程标记 TM_MANAGED=<name> 写进命令行，供 daemon 重启后
+        // 扫描认领。为保证标记可被无歧义解析，限定为字母/数字/-/_（不含空格等）。
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("name 只能包含字母、数字、- 和 _".into());
         }
         if self.ssh_host.trim().is_empty() {
             return Err("ssh_host 不能为空".into());
@@ -92,11 +101,6 @@ pub fn config_dir() -> Result<PathBuf> {
 /// 配置文件路径 `<config_dir>/tunnels.toml`。
 pub fn config_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("tunnels.toml"))
-}
-
-/// 运行时 PID 记录路径 `<config_dir>/runtime.toml`（供退出后重认领）。
-pub fn runtime_path() -> Result<PathBuf> {
-    Ok(config_dir()?.join("runtime.toml"))
 }
 
 /// 读取隧道配置；文件不存在时写入一份带 cz-mongo 示例（注释）的空配置并返回空列表。
@@ -173,6 +177,19 @@ mod tests {
         let mut c = sample();
         c.name = "  ".into();
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn name_with_illegal_chars_rejected() {
+        for bad in ["cz mongo", "cz/mongo", "cz.mongo", "cz=mongo", "牛牛"] {
+            let mut c = sample();
+            c.name = bad.into();
+            assert!(c.validate().is_err(), "应拒绝非法 name: {bad:?}");
+        }
+        // 合法字符集应通过
+        let mut c = sample();
+        c.name = "cz-mongo_2".into();
+        assert!(c.validate().is_ok());
     }
 
     #[test]

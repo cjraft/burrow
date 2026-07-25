@@ -1,4 +1,8 @@
-//! TUI 主控：终端初始化、事件循环、按键分发、页面状态机、退出确认。
+//! TUI 主控（daemon 的瘦客户端）：终端初始化、事件循环、按键→IPC 命令、
+//! 页面状态机。隧道状态每 ~0.5s 从 daemon 拉一次快照渲染。
+//!
+//! 退出语义：`q` / Ctrl-C = 退出 TUI，daemon + 隧道继续后台跑（保活仍在线）；
+//! `Q`（Shift+q）= 停掉 daemon + 所有隧道再退出（彻底关服务，带二次确认）。
 
 mod detail;
 mod form;
@@ -20,13 +24,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, TableState};
 use ratatui::{Frame, Terminal};
 
-use crate::manager::Manager;
-use form::{FormOutcome, FormState};
+use crate::client;
+use crate::ipc::{Request, Response, TunnelView};
+use form::{FormMode, FormOutcome, FormState};
 
 type Tui = Terminal<CrosstermBackend<Stdout>>;
 
-/// tick 周期：保活/探活/刷新的节奏。
-const TICK: Duration = Duration::from_millis(500);
+/// 从 daemon 拉取快照的节奏。
+const POLL: Duration = Duration::from_millis(500);
 
 /// 当前页面/模态。
 enum Screen {
@@ -36,34 +41,38 @@ enum Screen {
     Form(FormState),
     /// 详情 + 日志
     Detail,
-    /// 删除确认（携带待删索引）
-    ConfirmDelete(usize),
+    /// 删除确认（携带待删隧道名）
+    ConfirmDelete(String),
+    /// 彻底关停确认（Q）
+    ConfirmShutdown,
 }
 
 pub struct App {
-    mgr: Manager,
+    /// 从 daemon 拉来的隧道快照（渲染数据源）。
+    tunnels: Vec<TunnelView>,
     screen: Screen,
     table_state: TableState,
-    /// 主列表底部的一次性提示（操作反馈）。
+    /// 底部一次性提示（操作反馈）。
     flash: Option<String>,
     should_quit: bool,
-    last_tick: Instant,
+    last_poll: Instant,
 }
 
 impl App {
-    pub fn new(mgr: Manager) -> Self {
-        let mut table_state = TableState::default();
-        if !mgr.is_empty() {
-            table_state.select(Some(0));
-        }
-        App {
-            mgr,
+    pub fn new() -> Self {
+        let mut app = App {
+            tunnels: Vec::new(),
             screen: Screen::List,
-            table_state,
+            table_state: TableState::default(),
             flash: None,
             should_quit: false,
-            last_tick: Instant::now(),
+            last_poll: Instant::now(),
+        };
+        app.refresh();
+        if !app.tunnels.is_empty() {
+            app.table_state.select(Some(0));
         }
+        app
     }
 
     /// 运行 TUI 直到用户退出。
@@ -78,9 +87,8 @@ impl App {
         loop {
             terminal.draw(|f| self.draw(f))?;
 
-            // 有事件就处理；否则每 TICK 推进一次保活。
-            let timeout = TICK
-                .checked_sub(self.last_tick.elapsed())
+            let timeout = POLL
+                .checked_sub(self.last_poll.elapsed())
                 .unwrap_or(Duration::ZERO);
             if event::poll(timeout)? {
                 if let Event::Key(key) = event::read()? {
@@ -90,9 +98,9 @@ impl App {
                 }
             }
 
-            if self.last_tick.elapsed() >= TICK {
-                self.mgr.tick();
-                self.last_tick = Instant::now();
+            if self.last_poll.elapsed() >= POLL {
+                self.refresh();
+                self.last_poll = Instant::now();
             }
 
             if self.should_quit {
@@ -101,12 +109,49 @@ impl App {
         }
     }
 
+    // ---- 与 daemon 交互 ----
+
+    /// 拉一次快照刷新本地缓存。
+    fn refresh(&mut self) {
+        match client::request(&Request::Snapshot) {
+            Ok(Response::Snapshot(v)) => {
+                self.tunnels = v;
+                self.fix_selection();
+            }
+            Ok(Response::Error(e)) => self.flash = Some(format!("daemon 出错: {e}")),
+            Ok(_) => {}
+            Err(e) => self.flash = Some(format!("与 daemon 断连: {e}")),
+        }
+    }
+
+    /// 发一个命令，成功则显示 ok_msg，随后刷新快照。
+    fn send(&mut self, req: Request, ok_msg: &str) {
+        match client::request(&req) {
+            Ok(Response::Ok) => self.flash = Some(ok_msg.to_string()),
+            Ok(Response::Error(e)) => self.flash = Some(format!("失败: {e}")),
+            Ok(_) => {}
+            Err(e) => self.flash = Some(format!("与 daemon 断连: {e}")),
+        }
+        self.refresh();
+    }
+
+    fn selected_name(&self) -> Option<String> {
+        self.table_state
+            .selected()
+            .and_then(|i| self.tunnels.get(i))
+            .map(|t| t.name.clone())
+    }
+
+    fn selected_view(&self) -> Option<&TunnelView> {
+        self.table_state.selected().and_then(|i| self.tunnels.get(i))
+    }
+
     // ---- 按键分发 ----
 
     fn on_key(&mut self, key: KeyEvent) {
-        // 全局 Ctrl-C：等同请求退出（走退出确认）。
+        // 全局 Ctrl-C：等同 q（退出 TUI，daemon 留守）。
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.request_quit();
+            self.should_quit = true;
             return;
         }
 
@@ -119,45 +164,46 @@ impl App {
             }
             Screen::Form(_) => self.on_key_form(key),
             Screen::ConfirmDelete(_) => self.on_key_confirm_delete(key),
+            Screen::ConfirmShutdown => self.on_key_confirm_shutdown(key),
         }
     }
 
     fn on_key_list(&mut self, key: KeyEvent) {
         self.flash = None;
         match key.code {
-            KeyCode::Char('q') => self.request_quit(),
+            // 大写 Q：彻底关停 daemon + 所有隧道（带确认）
+            KeyCode::Char('Q') => self.screen = Screen::ConfirmShutdown,
+            // 小写 q：只退出 TUI，daemon 与隧道继续后台跑
+            KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::Char('s') => {
-                if let Some(i) = self.table_state.selected() {
-                    self.mgr.start(i);
-                    self.flash = Some("已启动".into());
+                if let Some(name) = self.selected_name() {
+                    self.send(Request::Start(name), "已启动");
                 }
             }
             KeyCode::Char('x') => {
-                if let Some(i) = self.table_state.selected() {
-                    self.mgr.stop(i);
-                    self.flash = Some("已停止".into());
+                if let Some(name) = self.selected_name() {
+                    self.send(Request::Stop(name), "已停止");
                 }
             }
             KeyCode::Char('r') => {
-                if let Some(i) = self.table_state.selected() {
-                    self.mgr.restart(i);
-                    self.flash = Some("已重启".into());
+                if let Some(name) = self.selected_name() {
+                    self.send(Request::Restart(name), "已重启");
                 }
             }
             KeyCode::Char('a') => {
                 self.screen = Screen::Form(FormState::new_add());
             }
             KeyCode::Char('e') => {
-                if let Some(i) = self.table_state.selected() {
-                    let cfg = self.mgr.tunnels[i].config.clone();
-                    self.screen = Screen::Form(FormState::from_config(i, &cfg));
+                if let Some(v) = self.selected_view() {
+                    let form = FormState::from_config(&v.name, &v.to_config());
+                    self.screen = Screen::Form(form);
                 }
             }
             KeyCode::Char('d') => {
-                if let Some(i) = self.table_state.selected() {
-                    self.screen = Screen::ConfirmDelete(i);
+                if let Some(name) = self.selected_name() {
+                    self.screen = Screen::ConfirmDelete(name);
                 }
             }
             KeyCode::Enter if self.table_state.selected().is_some() => {
@@ -175,44 +221,47 @@ impl App {
             FormOutcome::Continue => {}
             FormOutcome::Cancel => self.screen = Screen::List,
             FormOutcome::Submit(cfg) => {
-                let mode = state.mode;
-                // 查重（改名时跳过自身）。
-                let skip = match mode {
-                    form::FormMode::Edit(i) => Some(i),
-                    form::FormMode::Add => None,
+                let req = match &state.mode {
+                    FormMode::Add => Request::Add(cfg),
+                    FormMode::Edit(orig) => Request::Update {
+                        name: orig.clone(),
+                        config: cfg,
+                    },
                 };
-                if self.mgr.name_exists(&cfg.name, skip) {
-                    state.error = Some(format!("名字 “{}” 已存在", cfg.name));
-                    return;
-                }
-                let result = match mode {
-                    form::FormMode::Add => self.mgr.add(cfg),
-                    form::FormMode::Edit(i) => self.mgr.update(i, cfg),
-                };
-                match result {
-                    Ok(()) => {
-                        if matches!(mode, form::FormMode::Add) && self.table_state.selected().is_none()
-                        {
-                            self.table_state.select(Some(0));
-                        }
+                // 直接发给 daemon，由 daemon 做查重/校验并落盘。
+                match client::request(&req) {
+                    Ok(Response::Ok) => {
                         self.flash = Some("已保存".into());
                         self.screen = Screen::List;
+                        self.refresh();
+                        if self.table_state.selected().is_none() && !self.tunnels.is_empty() {
+                            self.table_state.select(Some(0));
+                        }
                     }
-                    Err(e) => state.error = Some(format!("保存失败: {e}")),
+                    Ok(Response::Error(e)) => {
+                        if let Screen::Form(s) = &mut self.screen {
+                            s.error = Some(e);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        if let Screen::Form(s) = &mut self.screen {
+                            s.error = Some(format!("与 daemon 断连: {e}"));
+                        }
+                    }
                 }
             }
         }
     }
 
     fn on_key_confirm_delete(&mut self, key: KeyEvent) {
-        let Screen::ConfirmDelete(idx) = self.screen else {
+        let Screen::ConfirmDelete(name) = &self.screen else {
             return;
         };
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => {
-                let _ = self.mgr.remove(idx);
-                self.fix_selection();
-                self.flash = Some("已删除".into());
+                let name = name.clone();
+                self.send(Request::Remove(name), "已删除");
                 self.screen = Screen::List;
             }
             KeyCode::Char('n') | KeyCode::Esc => self.screen = Screen::List,
@@ -220,14 +269,20 @@ impl App {
         }
     }
 
-    /// 请求退出：默认后台保留所有隧道（记录 PID 供下次重认领），不弹确认。
-    fn request_quit(&mut self) {
-        self.mgr.detach_and_persist_runtime();
-        self.should_quit = true;
+    fn on_key_confirm_shutdown(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => {
+                // 让 daemon 停掉所有隧道并自我退出，然后 TUI 也退。
+                let _ = client::request(&Request::Shutdown { stop_tunnels: true });
+                self.should_quit = true;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => self.screen = Screen::List,
+            _ => {}
+        }
     }
 
     fn move_selection(&mut self, delta: i32) {
-        let len = self.mgr.len();
+        let len = self.tunnels.len();
         if len == 0 {
             return;
         }
@@ -236,9 +291,9 @@ impl App {
         self.table_state.select(Some(next));
     }
 
-    /// 删除后修正选中项，避免越界。
+    /// 快照刷新/删除后修正选中项，避免越界。
     fn fix_selection(&mut self) {
-        let len = self.mgr.len();
+        let len = self.tunnels.len();
         if len == 0 {
             self.table_state.select(None);
         } else {
@@ -264,15 +319,13 @@ impl App {
 
         match &self.screen {
             Screen::Detail => {
-                if let Some(i) = self.table_state.selected() {
-                    if let Some(t) = self.mgr.tunnels.get(i) {
-                        detail::render(f, chunks[1], t);
-                    }
+                if let Some(t) = self.selected_view() {
+                    detail::render(f, chunks[1], t);
                 }
             }
             _ => {
-                table::render(f, chunks[1], &self.mgr, &mut self.table_state);
-                if self.mgr.is_empty() {
+                table::render(f, chunks[1], &self.tunnels, &mut self.table_state);
+                if self.tunnels.is_empty() {
                     draw_empty_hint(f, chunks[1]);
                 }
             }
@@ -283,13 +336,7 @@ impl App {
         // 模态叠加
         match &self.screen {
             Screen::Form(state) => state.render(f, area),
-            Screen::ConfirmDelete(i) => {
-                let name = self
-                    .mgr
-                    .tunnels
-                    .get(*i)
-                    .map(|t| t.config.name.clone())
-                    .unwrap_or_default();
+            Screen::ConfirmDelete(name) => {
                 draw_confirm(
                     f,
                     area,
@@ -299,13 +346,27 @@ impl App {
                     Color::Red,
                 );
             }
+            Screen::ConfirmShutdown => {
+                draw_confirm(
+                    f,
+                    area,
+                    " 彻底关停 ",
+                    "停掉后台 daemon 和所有隧道？（连接会中断）",
+                    "y 确认关停 · n/Esc 取消",
+                    Color::Red,
+                );
+            }
             _ => {}
         }
     }
 
     fn draw_header(&self, f: &mut Frame, area: Rect) {
-        let total = self.mgr.len();
-        let connected = self.mgr.connected_count();
+        let total = self.tunnels.len();
+        let connected = self
+            .tunnels
+            .iter()
+            .filter(|t| t.state == "Connected")
+            .count();
         let title = Line::from(vec![
             Span::styled(
                 " tunnel-manager ",
@@ -315,14 +376,16 @@ impl App {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw("  "),
-            Span::styled(
-                format!("共 {total} 条"),
-                Style::default().fg(Color::White),
-            ),
+            Span::styled(format!("共 {total} 条"), Style::default().fg(Color::White)),
             Span::raw(" · "),
             Span::styled(
                 format!("已连 {connected} 条"),
                 Style::default().fg(Color::Green),
+            ),
+            Span::raw("  "),
+            Span::styled(
+                "(daemon 常驻，掉线自动重连)",
+                Style::default().fg(Color::DarkGray),
             ),
         ]);
         let block = Block::default().borders(Borders::ALL);
@@ -330,8 +393,7 @@ impl App {
     }
 
     fn draw_footer(&self, f: &mut Frame, area: Rect) {
-        // 底部帮助条：按 (键, 说明) 对渲染，键用高对比的青色高亮、说明用亮灰，
-        // 避免之前整条 DarkGray 在深色终端里几乎看不清。
+        // 底部帮助条：键用青色加粗、说明用亮灰、分隔用暗灰，保证深色终端可读。
         let items: &[(&str, &str)] = match self.screen {
             Screen::Detail => &[("Esc/Enter", "返回列表")],
             Screen::List => &[
@@ -343,14 +405,13 @@ impl App {
                 ("e", "编辑"),
                 ("d", "删除"),
                 ("Enter", "详情"),
-                ("q", "退出(后台保留)"),
+                ("q", "退出(后台留守)"),
+                ("Q", "彻底关停"),
             ],
             _ => &[],
         };
 
-        let key_style = Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD);
+        let key_style = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let desc_style = Style::default().fg(Color::Gray);
         let sep_style = Style::default().fg(Color::DarkGray);
 
@@ -358,9 +419,7 @@ impl App {
         if let Some(flash) = &self.flash {
             spans.push(Span::styled(
                 format!("✓ {flash}   "),
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
             ));
         }
         for (i, (k, d)) in items.iter().enumerate() {
@@ -376,7 +435,6 @@ impl App {
 }
 
 fn draw_empty_hint(f: &mut Frame, area: Rect) {
-    // 表格内居中提示
     let hint = Paragraph::new(vec![
         Line::from(""),
         Line::from(Span::styled(
@@ -399,14 +457,7 @@ fn draw_empty_hint(f: &mut Frame, area: Rect) {
 }
 
 /// 通用确认弹窗。
-fn draw_confirm(
-    f: &mut Frame,
-    area: Rect,
-    title: &str,
-    prompt: &str,
-    help: &str,
-    color: Color,
-) {
+fn draw_confirm(f: &mut Frame, area: Rect, title: &str, prompt: &str, help: &str, color: Color) {
     let popup = form::centered_rect(56, 6, area);
     f.render_widget(Clear, popup);
     let block = Block::default()
@@ -424,10 +475,7 @@ fn draw_confirm(
             Constraint::Length(1),
         ])
         .split(inner);
-    f.render_widget(
-        Paragraph::new(prompt).alignment(Alignment::Center),
-        rows[0],
-    );
+    f.render_widget(Paragraph::new(prompt).alignment(Alignment::Center), rows[0]);
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
             help,

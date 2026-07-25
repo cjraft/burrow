@@ -10,11 +10,11 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::config::TunnelConfig;
 
-/// 表单模式：新增，或编辑第 idx 条。
-#[derive(Debug, Clone, Copy)]
+/// 表单模式：新增，或编辑某条隧道（携带其原名字，供 daemon 定位）。
+#[derive(Debug, Clone)]
 pub enum FormMode {
     Add,
-    Edit(usize),
+    Edit(String),
 }
 
 /// 焦点字段：5 个文本 + 2 个布尔开关。
@@ -70,9 +70,10 @@ impl FormState {
         }
     }
 
-    pub fn from_config(idx: usize, c: &TunnelConfig) -> Self {
+    /// 从现有配置构造编辑表单；`orig_name` 是编辑前的名字（供 daemon 定位）。
+    pub fn from_config(orig_name: &str, c: &TunnelConfig) -> Self {
         FormState {
-            mode: FormMode::Edit(idx),
+            mode: FormMode::Edit(orig_name.to_string()),
             text: [
                 c.name.clone(),
                 c.ssh_host.clone(),

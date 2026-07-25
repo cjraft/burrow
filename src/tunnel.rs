@@ -15,6 +15,10 @@ use crate::probe;
 /// stderr 环形缓冲保留的最大行数。
 const LOG_CAP: usize = 200;
 
+/// ssh 进程的专属标记环境变量名。命令行里体现为 `-o SetEnv=TM_MANAGED=<name>`，
+/// daemon 重启后靠它扫描、认领自己起的隧道（详见 probe::scan_managed_tunnels）。
+pub const MARKER_ENV: &str = "TM_MANAGED";
+
 /// 一条隧道的可见状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TunnelState {
@@ -80,12 +84,18 @@ impl Tunnel {
         }
     }
 
-    /// 构造与原 SOP 等价的 ssh 参数：
-    /// `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30
-    ///   -o ServerAliveCountMax=3 -o BatchMode=yes -L local:rhost:rport host`
+    /// 构造与原 SOP 等价的 ssh 参数，并带上本工具的专属标记：
+    /// `ssh -o SetEnv=TM_MANAGED=<name> -N -o ExitOnForwardFailure=yes
+    ///   -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o BatchMode=yes
+    ///   -L local:rhost:rport host`
+    ///
+    /// `SetEnv=TM_MANAGED=<name>` 会出现在本地 ps 命令行里（远端 AcceptEnv 不匹配
+    /// 时静默忽略、不影响连接），daemon 重启后据此扫描认领自己起的隧道。
     fn ssh_args(&self) -> Vec<String> {
         let c = &self.config;
         vec![
+            "-o".into(),
+            format!("SetEnv={}={}", MARKER_ENV, c.name),
             "-N".into(),
             "-o".into(),
             "ExitOnForwardFailure=yes".into(),
@@ -279,6 +289,30 @@ impl Tunnel {
             .lock()
             .map(|b| b.iter().rev().take(n).rev().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// 拍平成可序列化的 DTO，供 daemon 通过 IPC 推给 TUI 渲染。
+    pub fn view(&self) -> crate::ipc::TunnelView {
+        let last_error = match &self.state {
+            TunnelState::Error(msg) => Some(msg.clone()),
+            _ => None,
+        };
+        crate::ipc::TunnelView {
+            name: self.config.name.clone(),
+            ssh_host: self.config.ssh_host.clone(),
+            route: self.config.route_summary(),
+            local_port: self.config.local_port,
+            remote_host: self.config.remote_host.clone(),
+            remote_port: self.config.remote_port,
+            state: self.state.label().to_string(),
+            pid: self.pid,
+            restarts: self.restarts,
+            uptime_secs: self.uptime().map(|d| d.as_secs()),
+            last_error,
+            keepalive: self.config.keepalive,
+            autostart: self.config.autostart,
+            log_tail: self.log_tail(50),
+        }
     }
 }
 
