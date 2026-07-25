@@ -122,13 +122,10 @@ impl FormState {
                 Err(e) => self.error = Some(e),
             },
             KeyCode::Char(c) if self.focus >= TEXT_FIELDS => {
-                // 布尔字段：空格/y/n/t/f 切换
+                // 布尔字段：空格/y/n/t/f 均触发切换
                 if c == ' ' || c == 'y' || c == 'n' || c == 't' || c == 'f' {
                     self.toggle_bool();
                 }
-            }
-            KeyCode::Char(' ') if self.focus >= TEXT_FIELDS => {
-                self.toggle_bool();
             }
             KeyCode::Char(c) if self.focus < TEXT_FIELDS => {
                 self.text[self.focus].push(c);
@@ -266,5 +263,42 @@ pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
         y,
         width: w,
         height: h,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_port() {
+        assert_eq!(parse_port("27017", "p"), Ok(27017));
+        assert_eq!(parse_port("  8080 ", "p"), Ok(8080)); // 允许前后空白
+    }
+
+    #[test]
+    fn rejects_empty_port() {
+        assert!(parse_port("", "p").is_err());
+        assert!(parse_port("   ", "p").is_err());
+    }
+
+    #[test]
+    fn rejects_zero_port() {
+        assert!(parse_port("0", "p").is_err());
+    }
+
+    #[test]
+    fn rejects_out_of_range_port() {
+        assert!(parse_port("65536", "p").is_err()); // 超 u16
+        assert!(parse_port("-1", "p").is_err());
+        assert!(parse_port("abc", "p").is_err());
+    }
+
+    #[test]
+    fn centered_rect_clamps_to_area() {
+        let area = Rect { x: 0, y: 0, width: 20, height: 10 };
+        // 请求超出 area 的尺寸时应被裁到 area 内
+        let r = centered_rect(100, 100, area);
+        assert!(r.width <= area.width && r.height <= area.height);
     }
 }

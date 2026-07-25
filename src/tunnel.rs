@@ -112,9 +112,10 @@ impl Tunnel {
         }
     }
 
-    /// 拉起 ssh 子进程。已在运行则忽略。
+    /// 拉起 ssh 子进程。已在运行则忽略（含 reclaim 的后台进程：此时 child 为
+    /// 空但 pid 非空，若只看 child 会重复拉起、把老进程变成孤儿）。
     pub fn start(&mut self) {
-        if self.child.is_some() {
+        if self.child.is_some() || self.pid.is_some() {
             return;
         }
         let args = self.ssh_args();

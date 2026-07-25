@@ -18,7 +18,7 @@ use crate::tunnel::{Tunnel, TunnelState};
 /// 保活退避上限（秒）。
 const BACKOFF_MAX: u64 = 30;
 
-/// runtime.json 结构：name → pid，供退出后重认领后台隧道。
+/// runtime.toml 结构：name → pid，供退出后重认领后台隧道。
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RuntimeFile {
     #[serde(default)]
@@ -199,7 +199,7 @@ impl Manager {
     }
 }
 
-// ---- runtime.json 读写 ----
+// ---- runtime.toml 读写 ----
 
 fn load_runtime() -> Result<RuntimeFile> {
     let path = config::runtime_path()?;

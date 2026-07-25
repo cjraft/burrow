@@ -146,3 +146,83 @@ fn write_starter_file(path: &Path) -> Result<()> {
         .with_context(|| format!("初始化配置失败: {}", path.display()))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> TunnelConfig {
+        TunnelConfig {
+            name: "cz-mongo".into(),
+            ssh_host: "cz".into(),
+            local_port: 27017,
+            remote_host: "127.0.0.1".into(),
+            remote_port: 27017,
+            keepalive: true,
+            autostart: false,
+        }
+    }
+
+    #[test]
+    fn valid_config_passes() {
+        assert!(sample().validate().is_ok());
+    }
+
+    #[test]
+    fn empty_name_rejected() {
+        let mut c = sample();
+        c.name = "  ".into();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn empty_ssh_host_rejected() {
+        let mut c = sample();
+        c.ssh_host = String::new();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn zero_ports_rejected() {
+        let mut c = sample();
+        c.local_port = 0;
+        assert!(c.validate().is_err());
+        let mut c = sample();
+        c.remote_port = 0;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn route_summary_format() {
+        assert_eq!(sample().route_summary(), "27017 → 127.0.0.1:27017");
+    }
+
+    #[test]
+    fn roundtrips_through_toml() {
+        // 单条隧道写成 TOML 再读回，字段应一致。
+        let text = toml::to_string_pretty(&ConfigFile {
+            tunnels: vec![sample()],
+        })
+        .unwrap();
+        let back: ConfigFile = toml::from_str(&text).unwrap();
+        assert_eq!(back.tunnels.len(), 1);
+        assert_eq!(back.tunnels[0].name, "cz-mongo");
+        assert_eq!(back.tunnels[0].local_port, 27017);
+        assert!(back.tunnels[0].keepalive);
+    }
+
+    #[test]
+    fn remote_host_defaults_when_omitted() {
+        // 省略 remote_host 时应回落到 127.0.0.1（serde default）。
+        let text = r#"
+            [[tunnel]]
+            name = "t"
+            ssh_host = "cz"
+            local_port = 1
+            remote_port = 2
+        "#;
+        let cfg: ConfigFile = toml::from_str(text).unwrap();
+        assert_eq!(cfg.tunnels[0].remote_host, "127.0.0.1");
+        assert!(cfg.tunnels[0].keepalive); // default_true
+    }
+}
