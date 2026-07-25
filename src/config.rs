@@ -1,0 +1,148 @@
+//! 隧道配置的持久化：读写 `~/Library/Application Support/tunnel-manager/tunnels.toml`
+//! （macOS 下 `directories` 解析到该目录；找不到时回退到 `~/.config/tunnel-manager`）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+
+/// 一条隧道的静态配置（可被用户在 TUI 里增删改）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TunnelConfig {
+    /// 唯一标识，如 "cz-mongo"
+    pub name: String,
+    /// `~/.ssh/config` 里的 Host 别名，如 "cz"
+    pub ssh_host: String,
+    /// 本机监听端口，如 27017
+    pub local_port: u16,
+    /// 目标侧地址，默认 "127.0.0.1"（相对 ssh_host 而言的 loopback）
+    #[serde(default = "default_remote_host")]
+    pub remote_host: String,
+    /// 目标侧端口，如 27017
+    pub remote_port: u16,
+    /// 掉线是否自动重连（保活）
+    #[serde(default = "default_true")]
+    pub keepalive: bool,
+    /// 启动 TUI 时是否自动拉起
+    #[serde(default)]
+    pub autostart: bool,
+}
+
+fn default_remote_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl TunnelConfig {
+    /// 供 TUI 展示的 `local → remote` 摘要，如 `27017 → 127.0.0.1:27017`。
+    pub fn route_summary(&self) -> String {
+        format!(
+            "{} → {}:{}",
+            self.local_port, self.remote_host, self.remote_port
+        )
+    }
+
+    /// 校验字段是否可用于建隧道；返回第一条错误信息。
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err("name 不能为空".into());
+        }
+        if self.ssh_host.trim().is_empty() {
+            return Err("ssh_host 不能为空".into());
+        }
+        if self.local_port == 0 {
+            return Err("local_port 必须为 1-65535".into());
+        }
+        if self.remote_port == 0 {
+            return Err("remote_port 必须为 1-65535".into());
+        }
+        if self.remote_host.trim().is_empty() {
+            return Err("remote_host 不能为空".into());
+        }
+        Ok(())
+    }
+}
+
+/// 磁盘上的顶层配置文件结构：`[[tunnel]]` 数组。
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct ConfigFile {
+    #[serde(default, rename = "tunnel")]
+    pub tunnels: Vec<TunnelConfig>,
+}
+
+/// 返回配置目录（不存在则创建）。
+pub fn config_dir() -> Result<PathBuf> {
+    let dir = ProjectDirs::from("", "", "tunnel-manager")
+        .map(|p| p.config_dir().to_path_buf())
+        .unwrap_or_else(|| {
+            // 极端情况下的回退：~/.config/tunnel-manager
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            Path::new(&home).join(".config").join("tunnel-manager")
+        });
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// 配置文件路径 `<config_dir>/tunnels.toml`。
+pub fn config_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("tunnels.toml"))
+}
+
+/// 运行时 PID 记录路径 `<config_dir>/runtime.toml`（供退出后重认领）。
+pub fn runtime_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("runtime.toml"))
+}
+
+/// 读取隧道配置；文件不存在时写入一份带 cz-mongo 示例（注释）的空配置并返回空列表。
+pub fn load() -> Result<Vec<TunnelConfig>> {
+    let path = config_path()?;
+    if !path.exists() {
+        write_starter_file(&path)?;
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("读取配置失败: {}", path.display()))?;
+    let cfg: ConfigFile = toml::from_str(&text)
+        .with_context(|| format!("解析配置失败: {}", path.display()))?;
+    Ok(cfg.tunnels)
+}
+
+/// 将隧道列表写回磁盘（覆盖）。
+pub fn save(tunnels: &[TunnelConfig]) -> Result<()> {
+    let path = config_path()?;
+    let cfg = ConfigFile {
+        tunnels: tunnels.to_vec(),
+    };
+    let text = toml::to_string_pretty(&cfg).context("序列化配置失败")?;
+    let header = "# tunnel-manager 隧道配置\n# 由 TUI 自动管理，也可手动编辑后重启生效。\n\n";
+    fs::write(&path, format!("{header}{text}"))
+        .with_context(|| format!("写入配置失败: {}", path.display()))?;
+    Ok(())
+}
+
+/// 首次运行时写一份带示例注释的空配置，方便用户照抄。
+fn write_starter_file(path: &Path) -> Result<()> {
+    let starter = r#"# tunnel-manager 隧道配置
+# 由 TUI 自动管理，也可手动编辑后重启生效。
+#
+# 每条隧道形如（在 TUI 里按 a 新增，无需手写）：
+#
+# [[tunnel]]
+# name = "cz-mongo"          # 唯一名字
+# ssh_host = "cz"            # ~/.ssh/config 里的 Host 别名
+# local_port = 27017         # 本机监听端口
+# remote_host = "127.0.0.1"  # 目标机上的地址（默认 loopback）
+# remote_port = 27017        # 目标机上的端口
+# keepalive = true           # 掉线自动重连
+# autostart = false          # 启动 TUI 时自动拉起
+"#;
+    fs::write(path, starter)
+        .with_context(|| format!("初始化配置失败: {}", path.display()))?;
+    Ok(())
+}
