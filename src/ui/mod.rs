@@ -38,8 +38,6 @@ enum Screen {
     Detail,
     /// 删除确认（携带待删索引）
     ConfirmDelete(usize),
-    /// 退出确认（还有隧道在跑时询问：保留/停止/取消）
-    ConfirmQuit,
 }
 
 pub struct App {
@@ -121,7 +119,6 @@ impl App {
             }
             Screen::Form(_) => self.on_key_form(key),
             Screen::ConfirmDelete(_) => self.on_key_confirm_delete(key),
-            Screen::ConfirmQuit => self.on_key_confirm_quit(key),
         }
     }
 
@@ -223,30 +220,10 @@ impl App {
         }
     }
 
-    fn on_key_confirm_quit(&mut self, key: KeyEvent) {
-        match key.code {
-            // k = keep（后台保留），s = stop（全部停止），Esc/n = 取消
-            KeyCode::Char('k') => {
-                self.mgr.detach_and_persist_runtime();
-                self.should_quit = true;
-            }
-            KeyCode::Char('s') => {
-                self.mgr.stop_all();
-                self.should_quit = true;
-            }
-            KeyCode::Char('n') | KeyCode::Esc => self.screen = Screen::List,
-            _ => {}
-        }
-    }
-
-    /// 请求退出：有隧道在跑就弹确认，否则直接退。
+    /// 请求退出：默认后台保留所有隧道（记录 PID 供下次重认领），不弹确认。
     fn request_quit(&mut self) {
-        let any_running = self.mgr.tunnels.iter().any(|t| t.pid.is_some());
-        if any_running {
-            self.screen = Screen::ConfirmQuit;
-        } else {
-            self.should_quit = true;
-        }
+        self.mgr.detach_and_persist_runtime();
+        self.should_quit = true;
     }
 
     fn move_selection(&mut self, delta: i32) {
@@ -322,16 +299,6 @@ impl App {
                     Color::Red,
                 );
             }
-            Screen::ConfirmQuit => {
-                draw_confirm(
-                    f,
-                    area,
-                    " 退出 ",
-                    "还有隧道在运行，如何处理？",
-                    "k 后台保留 · s 全部停止 · Esc 取消",
-                    Color::Yellow,
-                );
-            }
             _ => {}
         }
     }
@@ -363,25 +330,48 @@ impl App {
     }
 
     fn draw_footer(&self, f: &mut Frame, area: Rect) {
-        let help = match self.screen {
-            Screen::Detail => "Esc/Enter 返回列表",
-            Screen::List => {
-                "↑↓/jk 选择 · s 启动 · x 停止 · r 重启 · a 新增 · e 编辑 · d 删除 · Enter 详情 · q 退出"
+        // 底部帮助条：按 (键, 说明) 对渲染，键用高对比的青色高亮、说明用亮灰，
+        // 避免之前整条 DarkGray 在深色终端里几乎看不清。
+        let items: &[(&str, &str)] = match self.screen {
+            Screen::Detail => &[("Esc/Enter", "返回列表")],
+            Screen::List => &[
+                ("↑↓/jk", "选择"),
+                ("s", "启动"),
+                ("x", "停止"),
+                ("r", "重启"),
+                ("a", "新增"),
+                ("e", "编辑"),
+                ("d", "删除"),
+                ("Enter", "详情"),
+                ("q", "退出(后台保留)"),
+            ],
+            _ => &[],
+        };
+
+        let key_style = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+        let desc_style = Style::default().fg(Color::Gray);
+        let sep_style = Style::default().fg(Color::DarkGray);
+
+        let mut spans: Vec<Span> = Vec::new();
+        if let Some(flash) = &self.flash {
+            spans.push(Span::styled(
+                format!("✓ {flash}   "),
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        for (i, (k, d)) in items.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(" · ", sep_style));
             }
-            _ => "",
-        };
-        let text = if let Some(flash) = &self.flash {
-            Line::from(vec![
-                Span::styled(
-                    format!("✓ {flash}   "),
-                    Style::default().fg(Color::Green),
-                ),
-                Span::styled(help, Style::default().fg(Color::DarkGray)),
-            ])
-        } else {
-            Line::from(Span::styled(help, Style::default().fg(Color::DarkGray)))
-        };
-        f.render_widget(Paragraph::new(text), area);
+            spans.push(Span::styled(*k, key_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(*d, desc_style));
+        }
+        f.render_widget(Paragraph::new(Line::from(spans)), area);
     }
 }
 

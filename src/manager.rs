@@ -189,14 +189,6 @@ impl Manager {
         }
         let _ = save_runtime(&RuntimeFile { pids });
     }
-
-    /// 退出时「全部停止」：杀掉所有子进程并清空 runtime。
-    pub fn stop_all(&mut self) {
-        for t in self.tunnels.iter_mut() {
-            t.stop();
-        }
-        let _ = clear_runtime();
-    }
 }
 
 // ---- runtime.toml 读写 ----
