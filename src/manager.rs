@@ -94,6 +94,11 @@ impl Manager {
 
             // 进程不在了。keepalive 开则按退避重连；否则停在 Error。
             if t.config.keepalive {
+                // 端口冲突（blocked）时重连必然继续失败，不再自动重连，停在 Error
+                // 等用户处理（换端口 / 停掉占用者，再手动启动）。
+                if t.blocked {
+                    continue;
+                }
                 let now = Instant::now();
                 match t.next_retry_at {
                     None => {

@@ -50,3 +50,27 @@ fn errno() -> i32 {
     // SAFETY: __error 返回本线程 errno 的指针，读取有效。
     unsafe { *c_error_location() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn detects_occupied_port() {
+        // 绑一个临时端口 → port_open 应为 true
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(port_open(port, Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn detects_free_port() {
+        // 绑后立刻释放，端口大概率空闲 → port_open 应为 false
+        let port = {
+            let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            l.local_addr().unwrap().port()
+        }; // listener 在此 drop，端口释放
+        assert!(!port_open(port, Duration::from_millis(200)));
+    }
+}

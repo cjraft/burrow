@@ -58,6 +58,8 @@ pub struct Tunnel {
     pub next_retry_at: Option<Instant>,
     /// 当前退避间隔（秒），指数增长。
     pub backoff_secs: u64,
+    /// 因本地端口被占用而放弃自动重连（重连也必然失败，故停在 Error 等用户处理）。
+    pub blocked: bool,
     /// stderr 环形日志（多线程共享，读取线程往里塞）。
     pub log: Arc<Mutex<VecDeque<String>>>,
 }
@@ -73,6 +75,7 @@ impl Tunnel {
             restarts: 0,
             next_retry_at: None,
             backoff_secs: 1,
+            blocked: false,
             log: Arc::new(Mutex::new(VecDeque::with_capacity(LOG_CAP))),
         }
     }
@@ -118,6 +121,22 @@ impl Tunnel {
         if self.child.is_some() || self.pid.is_some() {
             return;
         }
+        // 本地端口预检：ssh 用了 ExitOnForwardFailure，若 local_port 已被占用会
+        // 立即退出 → 若还开着 keepalive 就会无限重连、刷 Restarts。这里提前拦下，
+        // 进入不参与自动重连的 blocked 态，把原因讲清楚，等用户换端口或停掉占用者。
+        if probe::port_open(self.config.local_port, Duration::from_millis(200)) {
+            let msg = format!(
+                "本地端口 {} 已被占用（可能已有隧道或其它服务在监听），ssh 无法绑定；\
+                 请改用别的 local_port，或先停掉占用该端口的进程后再启动",
+                self.config.local_port
+            );
+            Self::push_log(&self.log, msg.clone());
+            self.state = TunnelState::Error(msg);
+            self.blocked = true;
+            return;
+        }
+        self.blocked = false;
+
         let args = self.ssh_args();
         let mut cmd = Command::new("ssh");
         cmd.args(&args)
@@ -168,6 +187,7 @@ impl Tunnel {
         self.connected_since = None;
         self.next_retry_at = None;
         self.backoff_secs = 1;
+        self.blocked = false;
         self.state = TunnelState::Stopped;
         Self::push_log(&self.log, "已停止".into());
     }
@@ -178,6 +198,7 @@ impl Tunnel {
         self.child = None; // 非本进程的子进程，只能按 PID 探活/杀。
         self.state = TunnelState::Starting;
         self.connected_since = None;
+        self.blocked = false;
         Self::push_log(&self.log, format!("重认领后台进程 pid={pid}"));
     }
 
