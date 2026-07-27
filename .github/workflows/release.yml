@@ -1,15 +1,40 @@
 name: Release
 
+# 版本号驱动的自动发版：push / merge 到 main 时读取 Cargo.toml 的 version，
+# 若对应的 v<version> tag 尚不存在，则自动打 tag 并构建双架构 Release。
+# 想发版 = 在 Cargo.toml 里 bump version 后 push；版本没变则自动跳过。
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+  workflow_dispatch: {}
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.v.outputs.should_release }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "tag v$version 已存在，跳过发版"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "将发布 v$version"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_release == 'true'
     strategy:
       matrix:
         include:
@@ -32,6 +57,23 @@ jobs:
           cp dist/install.sh dist/README.txt "$stage/"
           chmod +x "$stage/burrow" "$stage/install.sh"
           tar -czf "$stage.tar.gz" "$stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burrow-macos-${{ matrix.arch }}
+          path: burrow-macos-${{ matrix.arch }}.tar.gz
+
+  release:
+    needs: [check, build]
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: burrow-macos-${{ matrix.arch }}.tar.gz
+          tag_name: v${{ needs.check.outputs.version }}
+          name: v${{ needs.check.outputs.version }}
+          files: artifacts/*.tar.gz
+          fail_on_unmatched_files: true
