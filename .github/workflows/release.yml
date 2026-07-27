@@ -31,7 +31,7 @@ jobs:
           cp target/release/burrow "$stage/"
           cp dist/install.sh dist/README.txt "$stage/"
           chmod +x "$stage/burrow" "$stage/install.sh"
-          tar -cjf "$stage.tar.gz" "$stage"
+          tar -czf "$stage.tar.gz" "$stage"
       - uses: softprops/action-gh-release@v2
         with:
           files: burrow-macos-${{ matrix.arch }}.tar.gz

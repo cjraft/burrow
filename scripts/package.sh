@@ -12,7 +12,7 @@ case "$(uname -m)" in
   *) echo "不支持的架构：$(uname -m)" >&2; exit 1 ;;
 esac
 
-echo "==> 构建 release（当前 host = $ARCH）"
+echo "==> 构建 release（当前 host = ${ARCH}）"
 cargo build --release
 
 STAGE_NAME="burrow-macos-$ARCH"
