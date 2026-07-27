@@ -18,7 +18,10 @@ mkdir -p "$PREFIX"
 arch="$(uname -m)"
 case "$arch" in
   arm64) asset="burrow-macos-arm64.tar.gz" ;;
-  x86_64) asset="burrow-macos-x86_64.tar.gz" ;;
+  x86_64)
+    echo "当前 Release 只提供 Apple Silicon (arm64) 版本，未发布 Intel (x86_64) 二进制。" >&2
+    echo "请从源码构建：brew install rust && cargo build --release" >&2
+    exit 1 ;;
   *) echo "不支持的 macOS 架构：$arch" >&2; exit 1 ;;
 esac
 

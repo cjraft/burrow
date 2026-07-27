@@ -35,14 +35,7 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.should_release == 'true'
-    strategy:
-      matrix:
-        include:
-          - runner: macos-14
-            arch: arm64
-          - runner: macos-13
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -51,7 +44,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          stage="burrow-macos-${{ matrix.arch }}"
+          stage="burrow-macos-arm64"
           mkdir "$stage"
           cp target/release/burrow "$stage/"
           cp dist/install.sh dist/README.txt "$stage/"
@@ -59,8 +52,8 @@ jobs:
           tar -czf "$stage.tar.gz" "$stage"
       - uses: actions/upload-artifact@v4
         with:
-          name: burrow-macos-${{ matrix.arch }}
-          path: burrow-macos-${{ matrix.arch }}.tar.gz
+          name: burrow-macos-arm64
+          path: burrow-macos-arm64.tar.gz
 
   release:
     needs: [check, build]

@@ -32,9 +32,9 @@
 curl -fsSL https://raw.githubusercontent.com/cjraft/burrow/main/dist/install.sh | bash
 ```
 
-The installer detects Apple Silicon and Intel macOS, downloads the matching GitHub Release archive, installs `burrow`, and creates the shortest available launcher name. It prefers `bw`; if `bw` is already occupied by a command, alias, function, or builtin, it tries `burrow`, then `burrow-tui` instead. Set `BURROW_VERSION=v0.1.0` to install a specific release.
+The installer downloads the Apple Silicon GitHub Release archive, installs `burrow`, and creates the shortest available launcher name. It prefers `bw`; if `bw` is already occupied by a command, alias, function, or builtin, it tries `burrow`, then `burrow-tui` instead. Set `BURROW_VERSION=v0.1.0` to install a specific release.
 
-> The one-line command assumes this repository publishes release assets named `burrow-macos-arm64.tar.gz` and `burrow-macos-x86_64.tar.gz`. For a local package, unpack it and run `bash install.sh`.
+> Releases currently ship an Apple Silicon (arm64) binary only, as `burrow-macos-arm64.tar.gz`. On Intel Macs, build from source (see below). For a local package, unpack it and run `bash install.sh`.
 
 After installation:
 
@@ -74,7 +74,7 @@ If the installer says the directory is not in `PATH`, add the printed line to `~
 
 ## Requirements
 
-- macOS (Apple Silicon and Intel release archives are supported)
+- macOS on Apple Silicon (arm64) for the prebuilt release; Intel Macs can build from source
 - OpenSSH (`ssh`)
 - A working SSH host alias in `~/.ssh/config`; the app uses `BatchMode=yes`
 
