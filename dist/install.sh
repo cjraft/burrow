@@ -1,60 +1,66 @@
 #!/usr/bin/env bash
-# tunnel-manager 安装脚本（macOS · Apple Silicon）
-# 把二进制拷到 PATH 目录、去掉 Gatekeeper 隔离标记，并检查运行前提。
+# burrow installer for macOS (Apple Silicon / Intel)
 set -euo pipefail
 
-BIN_NAME="tunnel-manager"
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC_BIN="$SRC_DIR/$BIN_NAME"
+REPO="${BURROW_REPO:-cjraft/burrow}"
+VERSION="${BURROW_VERSION:-latest}"
+PREFIX="${BURROW_PREFIX:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ ! -f "$SRC_BIN" ]]; then
-  echo "错误：找不到二进制 $SRC_BIN（请在解压后的目录里运行本脚本）" >&2
-  exit 1
+if [[ -z "$PREFIX" ]]; then
+  if [[ -w /usr/local/bin || ! -e /usr/local/bin ]]; then PREFIX="/usr/local/bin"; else PREFIX="$HOME/.local/bin"; fi
 fi
+mkdir -p "$PREFIX"
 
-# 选安装目录：显式 TM_PREFIX > 可写的 /usr/local/bin > ~/.local/bin
-if [[ -n "${TM_PREFIX:-}" ]]; then
-  DEST_DIR="$TM_PREFIX"
-elif [[ -w /usr/local/bin ]]; then
-  DEST_DIR="/usr/local/bin"
-else
-  DEST_DIR="$HOME/.local/bin"
-fi
-mkdir -p "$DEST_DIR"
-
-DEST="$DEST_DIR/$BIN_NAME"
-cp "$SRC_BIN" "$DEST"
-chmod +x "$DEST"
-# 若经浏览器/AirDrop/邮件下载，二进制会带隔离标记导致首次运行被 Gatekeeper 拦，去掉它。
-xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
-
-echo "✓ 已安装到 $DEST"
-
-# 检查安装目录是否在 PATH 里
-case ":$PATH:" in
-  *":$DEST_DIR:"*) : ;;
-  *)
-    echo
-    echo "⚠ $DEST_DIR 不在 PATH 里。把下面这行加到 ~/.zshrc 末尾后重开终端："
-    echo "    export PATH=\"$DEST_DIR:\$PATH\""
-    ;;
+arch="$(uname -m)"
+case "$arch" in
+  arm64) asset="burrow-macos-arm64.tar.gz" ;;
+  x86_64) asset="burrow-macos-x86_64.tar.gz" ;;
+  *) echo "不支持的 macOS 架构：$arch" >&2; exit 1 ;;
 esac
 
-# 检查 ssh（macOS 一般自带）
-if ! command -v ssh >/dev/null 2>&1; then
-  echo "⚠ 没找到 ssh（macOS 通常自带，异常情况请检查系统）。"
+stage=""
+cleanup() { [[ -n "$stage" && -d "$stage" ]] && rm -rf "$stage"; }
+trap cleanup EXIT
+
+if [[ -x "$SCRIPT_DIR/burrow" ]]; then
+  bin="$SCRIPT_DIR/burrow"
+else
+  stage="$(mktemp -d)"
+  if [[ "$VERSION" == "latest" ]]; then
+    url="https://github.com/$REPO/releases/latest/download/$asset"
+  else
+    url="https://github.com/$REPO/releases/download/$VERSION/$asset"
+  fi
+  echo "==> 下载 $url"
+  curl --fail --location --progress-bar "$url" -o "$stage/package.tar.gz"
+  tar -xzf "$stage/package.tar.gz" -C "$stage"
+  bin="$(find "$stage" -type f -name burrow -perm -111 -print -quit)"
+  [[ -n "$bin" ]] || { echo "安装包中找不到 burrow" >&2; exit 1; }
 fi
 
-cat <<'NEXT'
+install -m 0755 "$bin" "$PREFIX/burrow"
+xattr -dr com.apple.quarantine "$PREFIX/burrow" 2>/dev/null || true
 
-下一步：
-  1) 配好 ~/.ssh/config 里的目标主机（如 cz），确保
-       ssh cz 'echo ok'
-     能【免密】打印 ok（靠已注册的 key / agent forwarding）。
-  2) 运行：
-       tunnel-manager
-     首次会自动在后台拉起 daemon；按 a 新增一条隧道，选中后按 s 启动。
-  3) q 退出 TUI（隧道与保活继续在后台跑）；Q 彻底关停 daemon 和所有隧道。
+# Prefer `bw`, but never shadow an existing command, alias, function or builtin.
+command_name=""
+for candidate in bw burrow burrow-tui; do
+  occupied=0
+  # The canonical binary is expected to exist after installation.
+  [[ "$candidate" == "burrow" ]] && occupied=0
+  command -v "$candidate" >/dev/null 2>&1 && occupied=1
+  if [[ "$candidate" == bw ]] && command -v zsh >/dev/null 2>&1; then
+    zsh -f -c 'whence -v bw >/dev/null 2>&1' && occupied=1 || true
+    zsh -ic 'whence -v bw >/dev/null 2>&1' 2>/dev/null && occupied=1 || true
+  fi
+  if [[ "$occupied" -eq 0 ]]; then command_name="$candidate"; break; fi
+done
+[[ -n "$command_name" ]] || command_name="burrow"
+if [[ "$command_name" != "burrow" ]]; then
+  ln -sfn burrow "$PREFIX/$command_name"
+fi
 
-卸载见随附的 README.txt。
-NEXT
+echo "✓ 已安装：$PREFIX/burrow"
+echo "✓ 启动命令：$command_name"
+case ":$PATH:" in *":$PREFIX:"*) ;; *) echo "⚠ 请将 $PREFIX 加入 PATH：export PATH=\"$PREFIX:\$PATH\"" ;; esac
+if ! command -v ssh >/dev/null 2>&1; then echo "⚠ 未找到 ssh；macOS 通常自带 OpenSSH。"; fi

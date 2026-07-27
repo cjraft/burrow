@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-13
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        run: |
+          set -euo pipefail
+          stage="burrow-macos-${{ matrix.arch }}"
+          mkdir "$stage"
+          cp target/release/burrow "$stage/"
+          cp dist/install.sh dist/README.txt "$stage/"
+          chmod +x "$stage/burrow" "$stage/install.sh"
+          tar -cjf "$stage.tar.gz" "$stage"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: burrow-macos-${{ matrix.arch }}.tar.gz

@@ -3,7 +3,7 @@
 //! 由 daemon 独占持有。保活不用额外线程：daemon 主循环每 ~0.5s 调 `tick()`
 //! 探活、按退避重启、刷新端口；后台仅有各 ssh 子进程的 stderr 读取线程。
 //!
-//! 认领：daemon（重）启动时，扫描系统里带 `TM_MANAGED=<name>` 标记的存活 ssh
+//! 认领：daemon（重）启动时，扫描系统里带 `BURROW_MANAGED=<name>` 标记的存活 ssh
 //! 进程，与配置三重匹配（name + local_port + ssh_host）则接管，不重启、连接不断；
 //! 无匹配且 autostart 才新起。绝不认领无标记的 ssh。
 

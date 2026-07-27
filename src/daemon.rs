@@ -20,7 +20,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// listener 轮询超时（够短以保证 tick 及时、够长以免空转）。
 const POLL: Duration = Duration::from_millis(200);
 
-/// daemon 主入口（`tunnel-manager --daemon` 时调用）。
+/// daemon 主入口（`burrow --daemon` 时调用）。
 pub fn run() -> Result<()> {
     let sock = ipc::socket_path()?;
 

@@ -15,9 +15,9 @@ use crate::probe;
 /// stderr 环形缓冲保留的最大行数。
 const LOG_CAP: usize = 200;
 
-/// ssh 进程的专属标记环境变量名。命令行里体现为 `-o SetEnv=TM_MANAGED=<name>`，
+/// ssh 进程的专属标记环境变量名。命令行里体现为 `-o SetEnv=BURROW_MANAGED=<name>`，
 /// daemon 重启后靠它扫描、认领自己起的隧道（详见 probe::scan_managed_tunnels）。
-pub const MARKER_ENV: &str = "TM_MANAGED";
+pub const MARKER_ENV: &str = "BURROW_MANAGED";
 
 /// 一条隧道的可见状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,11 +85,11 @@ impl Tunnel {
     }
 
     /// 构造与原 SOP 等价的 ssh 参数，并带上本工具的专属标记：
-    /// `ssh -o SetEnv=TM_MANAGED=<name> -N -o ExitOnForwardFailure=yes
+    /// `ssh -o SetEnv=BURROW_MANAGED=<name> -N -o ExitOnForwardFailure=yes
     ///   -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o BatchMode=yes
     ///   -L local:rhost:rport host`
     ///
-    /// `SetEnv=TM_MANAGED=<name>` 会出现在本地 ps 命令行里（远端 AcceptEnv 不匹配
+    /// `SetEnv=BURROW_MANAGED=<name>` 会出现在本地 ps 命令行里（远端 AcceptEnv 不匹配
     /// 时静默忽略、不影响连接），daemon 重启后据此扫描认领自己起的隧道。
     fn ssh_args(&self) -> Vec<String> {
         let c = &self.config;

@@ -369,7 +369,7 @@ impl App {
             .count();
         let title = Line::from(vec![
             Span::styled(
-                " tunnel-manager ",
+                " burrow ",
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Cyan)

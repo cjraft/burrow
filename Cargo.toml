@@ -1,11 +1,15 @@
 [package]
-name = "tunnel-manager"
+name = "burrow"
 version = "0.1.0"
 edition = "2021"
-description = "A TUI to configure, monitor, and manage SSH port-forwarding tunnels on macOS"
+description = "TUI and daemon to manage SSH port-forwarding tunnels on macOS with keepalive and auto-reconnect"
+repository = "https://github.com/cjraft/burrow"
+license = "MIT"
+keywords = ["ssh", "tunnel", "port-forwarding", "tui", "macos"]
+categories = ["command-line-utilities", "network-programming"]
 
 [[bin]]
-name = "tunnel-manager"
+name = "burrow"
 path = "src/main.rs"
 
 [dependencies]

@@ -12,7 +12,7 @@ pub fn port_open(port: u16, timeout: Duration) -> bool {
     TcpStream::connect_timeout(&addr, timeout).is_ok()
 }
 
-/// 一条被本工具标记（TM_MANAGED）的 ssh 隧道进程的关键信息。
+/// 一条被本工具标记（BURROW_MANAGED）的 ssh 隧道进程的关键信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedProc {
     pub pid: u32,
@@ -21,7 +21,7 @@ pub struct ManagedProc {
     pub ssh_host: String,
 }
 
-/// 扫描系统里所有带 `SetEnv=TM_MANAGED=<name>` 标记的 ssh 进程（即本工具起的隧道）。
+/// 扫描系统里所有带 `SetEnv=BURROW_MANAGED=<name>` 标记的 ssh 进程（即本工具起的隧道）。
 /// 用 `ps -axww` 拿到完整命令行后逐行解析。daemon 重启后据此认领自己的隧道。
 pub fn scan_managed_tunnels() -> Vec<ManagedProc> {
     let out = Command::new("ps")
@@ -34,7 +34,7 @@ pub fn scan_managed_tunnels() -> Vec<ManagedProc> {
     text.lines().filter_map(parse_managed_line).collect()
 }
 
-/// 纯解析：从一行 `<pid> ssh -o SetEnv=TM_MANAGED=<name> ... -L <lp>:<rh>:<rp> <host>`
+/// 纯解析：从一行 `<pid> ssh -o SetEnv=BURROW_MANAGED=<name> ... -L <lp>:<rh>:<rp> <host>`
 /// 中提取 ManagedProc。不是本工具标记的 ssh 行返回 None。
 fn parse_managed_line(line: &str) -> Option<ManagedProc> {
     let mut toks = line.split_whitespace();
@@ -46,7 +46,7 @@ fn parse_managed_line(line: &str) -> Option<ManagedProc> {
         return None;
     }
 
-    // 提取标记里的隧道名：token 形如 `SetEnv=TM_MANAGED=<name>`
+    // 提取标记里的隧道名：token 形如 `SetEnv=BURROW_MANAGED=<name>`
     let key = format!("SetEnv={MARKER_ENV}=");
     let name = rest
         .iter()
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn parses_managed_ssh_line() {
-        let line = "12345 ssh -o SetEnv=TM_MANAGED=cz-mongo -N -o ExitOnForwardFailure=yes \
+        let line = "12345 ssh -o SetEnv=BURROW_MANAGED=cz-mongo -N -o ExitOnForwardFailure=yes \
                     -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o BatchMode=yes \
                     -L 27017:127.0.0.1:27017 cz";
         let p = parse_managed_line(line).expect("应解析成功");
@@ -160,14 +160,14 @@ mod tests {
 
     #[test]
     fn ignores_unmarked_ssh_line() {
-        // 没有 TM_MANAGED 标记的 ssh（如用户手敲 / VS Code）不应被认领
+        // 没有 BURROW_MANAGED 标记的 ssh（如用户手敲 / VS Code）不应被认领
         let line = "999 ssh -N -L 27017:127.0.0.1:27017 cz";
         assert!(parse_managed_line(line).is_none());
     }
 
     #[test]
     fn ignores_non_ssh_line() {
-        let line = "111 /usr/bin/some-daemon --SetEnv=TM_MANAGED=fake -L 1:2:3 host";
+        let line = "111 /usr/bin/some-daemon --SetEnv=BURROW_MANAGED=fake -L 1:2:3 host";
         assert!(parse_managed_line(line).is_none());
     }
 }

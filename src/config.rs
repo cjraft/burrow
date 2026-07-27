@@ -1,5 +1,5 @@
-//! 隧道配置的持久化：读写 `~/Library/Application Support/tunnel-manager/tunnels.toml`
-//! （macOS 下 `directories` 解析到该目录；找不到时回退到 `~/.config/tunnel-manager`）。
+//! 隧道配置的持久化：读写 `~/Library/Application Support/burrow/tunnels.toml`
+//! （macOS 下 `directories` 解析到该目录；找不到时回退到 `~/.config/burrow`）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ impl TunnelConfig {
         if name.is_empty() {
             return Err("name 不能为空".into());
         }
-        // name 会作为 ssh 进程标记 TM_MANAGED=<name> 写进命令行，供 daemon 重启后
+        // name 会作为 ssh 进程标记 BURROW_MANAGED=<name> 写进命令行，供 daemon 重启后
         // 扫描认领。为保证标记可被无歧义解析，限定为字母/数字/-/_（不含空格等）。
         if !name
             .chars()
@@ -86,12 +86,12 @@ pub struct ConfigFile {
 
 /// 返回配置目录（不存在则创建）。
 pub fn config_dir() -> Result<PathBuf> {
-    let dir = ProjectDirs::from("", "", "tunnel-manager")
+    let dir = ProjectDirs::from("", "", "burrow")
         .map(|p| p.config_dir().to_path_buf())
         .unwrap_or_else(|| {
-            // 极端情况下的回退：~/.config/tunnel-manager
+            // 极端情况下的回退：~/.config/burrow
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            Path::new(&home).join(".config").join("tunnel-manager")
+            Path::new(&home).join(".config").join("burrow")
         });
     fs::create_dir_all(&dir)
         .with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
@@ -124,7 +124,7 @@ pub fn save(tunnels: &[TunnelConfig]) -> Result<()> {
         tunnels: tunnels.to_vec(),
     };
     let text = toml::to_string_pretty(&cfg).context("序列化配置失败")?;
-    let header = "# tunnel-manager 隧道配置\n# 由 TUI 自动管理，也可手动编辑后重启生效。\n\n";
+    let header = "# burrow 隧道配置\n# 由 TUI 自动管理，也可手动编辑后重启生效。\n\n";
     fs::write(&path, format!("{header}{text}"))
         .with_context(|| format!("写入配置失败: {}", path.display()))?;
     Ok(())
@@ -132,7 +132,7 @@ pub fn save(tunnels: &[TunnelConfig]) -> Result<()> {
 
 /// 首次运行时写一份带示例注释的空配置，方便用户照抄。
 fn write_starter_file(path: &Path) -> Result<()> {
-    let starter = r#"# tunnel-manager 隧道配置
+    let starter = r#"# burrow 隧道配置
 # 由 TUI 自动管理，也可手动编辑后重启生效。
 #
 # 每条隧道形如（在 TUI 里按 a 新增，无需手写）：

@@ -1,5 +1,6 @@
 /target
+.DS_Store
 
 # 打包产物（源脚本 dist/install.sh、dist/README.txt 纳入版本库；打包出的二进制/压缩包不入库）
-/dist/tunnel-manager-macos-arm64/
+/dist/burrow-macos-*/
 /dist/*.tar.gz

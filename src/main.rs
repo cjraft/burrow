@@ -1,4 +1,4 @@
-//! tunnel-manager：管理本机到远端（如 cz）的 SSH 端口转发隧道。
+//! burrow：管理本机到远端（如 cz）的 SSH 端口转发隧道。
 //!
 //! 架构：常驻 daemon 是隧道的唯一管理者（负责 spawn/kill/保活/认领），
 //! TUI 是瘦客户端。无参运行 = 进 TUI（自动确保 daemon 在跑）；
