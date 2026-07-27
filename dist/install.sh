@@ -5,7 +5,10 @@ set -euo pipefail
 REPO="${BURROW_REPO:-cjraft/burrow}"
 VERSION="${BURROW_VERSION:-latest}"
 PREFIX="${BURROW_PREFIX:-}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# When run via `curl ... | bash` there is no script file, so BASH_SOURCE is
+# unset; default it to empty and resolve SCRIPT_DIR only when a path exists.
+src="${BASH_SOURCE[0]:-}"
+if [[ -n "$src" ]]; then SCRIPT_DIR="$(cd "$(dirname "$src")" && pwd)"; else SCRIPT_DIR=""; fi
 
 if [[ -z "$PREFIX" ]]; then
   if [[ -w /usr/local/bin || ! -e /usr/local/bin ]]; then PREFIX="/usr/local/bin"; else PREFIX="$HOME/.local/bin"; fi
