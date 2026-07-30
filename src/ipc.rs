@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, TunnelConfig};
 
+/// 客户端与 daemon 的协议版本。协议或配置加载语义变化时递增，客户端会无损
+/// 重启旧 daemon（不停止 SSH 隧道），避免开发/升级后继续连接旧的内存状态。
+pub const PROTOCOL_VERSION: u32 = 2;
+
 /// socket 路径 `<config_dir>/daemon.sock`。
 pub fn socket_path() -> Result<PathBuf> {
     Ok(config::config_dir()?.join("daemon.sock"))
@@ -34,11 +38,16 @@ pub enum Request {
     /// 新增一条隧道（daemon 落盘）
     Add(TunnelConfig),
     /// 用新配置替换某条隧道（按旧名字定位）
-    Update { name: String, config: TunnelConfig },
+    Update {
+        name: String,
+        config: TunnelConfig,
+    },
     /// 删除某条隧道
     Remove(String),
     /// 关停 daemon 自身；stop_tunnels=true 时连隧道一并杀掉
-    Shutdown { stop_tunnels: bool },
+    Shutdown {
+        stop_tunnels: bool,
+    },
 }
 
 /// daemon → 客户端的响应。
@@ -48,6 +57,8 @@ pub enum Response {
     Ok,
     /// Ping 的应答
     Pong,
+    /// daemon 身份信息，用于发现仍在后台运行的旧版本。
+    DaemonInfo { protocol_version: u32 },
     /// 快照数据
     Snapshot(Vec<TunnelView>),
     /// 出错，带可读信息
@@ -108,8 +119,7 @@ pub fn read_msg<T: for<'de> Deserialize<'de>, R: BufRead>(r: &mut R) -> Result<T
     if n == 0 {
         return Err(anyhow!("连接已关闭（EOF）"));
     }
-    serde_json::from_str(line.trim_end())
-        .with_context(|| format!("解析 IPC 消息失败: {line:?}"))
+    serde_json::from_str(line.trim_end()).with_context(|| format!("解析 IPC 消息失败: {line:?}"))
 }
 
 /// 客户端便捷函数：连一次 socket，发一个请求、收一个响应。

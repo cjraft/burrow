@@ -34,8 +34,8 @@ pub fn run() -> Result<()> {
         let _ = std::fs::remove_file(&sock);
     }
 
-    let listener =
-        UnixListener::bind(&sock).with_context(|| format!("bind socket 失败: {}", sock.display()))?;
+    let listener = UnixListener::bind(&sock)
+        .with_context(|| format!("bind socket 失败: {}", sock.display()))?;
     listener
         .set_nonblocking(true)
         .context("设置 socket 非阻塞失败")?;
@@ -93,7 +93,9 @@ fn handle_client(stream: UnixStream, mgr: &mut Manager) -> bool {
 
     let mut shutdown = false;
     let resp = match req {
-        Request::Ping => Response::Pong,
+        Request::Ping => Response::DaemonInfo {
+            protocol_version: ipc::PROTOCOL_VERSION,
+        },
         Request::Snapshot => Response::Snapshot(mgr.snapshot()),
         Request::Start(name) => to_resp(mgr.start(&name)),
         Request::Stop(name) => to_resp(mgr.stop(&name)),
