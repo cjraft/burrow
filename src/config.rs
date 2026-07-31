@@ -1,5 +1,5 @@
-//! 隧道配置的持久化：读写 `~/Library/Application Support/burrow/tunnels.toml`
-//! （macOS 下 `directories` 解析到该目录；找不到时回退到 `~/.config/burrow`）。
+//! 隧道配置持久化。macOS 使用 `~/Library/Application Support/burrow`，
+//! Linux 使用 `$XDG_CONFIG_HOME/burrow`（通常为 `~/.config/burrow`）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -93,8 +93,7 @@ pub fn config_dir() -> Result<PathBuf> {
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
             Path::new(&home).join(".config").join("burrow")
         });
-    fs::create_dir_all(&dir)
-        .with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
+    fs::create_dir_all(&dir).with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
     Ok(dir)
 }
 
@@ -110,10 +109,10 @@ pub fn load() -> Result<Vec<TunnelConfig>> {
         write_starter_file(&path)?;
         return Ok(Vec::new());
     }
-    let text = fs::read_to_string(&path)
-        .with_context(|| format!("读取配置失败: {}", path.display()))?;
-    let cfg: ConfigFile = toml::from_str(&text)
-        .with_context(|| format!("解析配置失败: {}", path.display()))?;
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("读取配置失败: {}", path.display()))?;
+    let cfg: ConfigFile =
+        toml::from_str(&text).with_context(|| format!("解析配置失败: {}", path.display()))?;
     Ok(cfg.tunnels)
 }
 
@@ -146,8 +145,7 @@ fn write_starter_file(path: &Path) -> Result<()> {
 # keepalive = true           # 掉线自动重连
 # autostart = false          # 启动 TUI 时自动拉起
 "#;
-    fs::write(path, starter)
-        .with_context(|| format!("初始化配置失败: {}", path.display()))?;
+    fs::write(path, starter).with_context(|| format!("初始化配置失败: {}", path.display()))?;
     Ok(())
 }
 

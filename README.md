@@ -4,10 +4,10 @@
 
 <h1 align="center">burrow</h1>
 
-<p align="center">A focused terminal dashboard for reliable SSH port-forwarding tunnels on macOS.</p>
+<p align="center">A focused terminal dashboard for reliable SSH port-forwarding tunnels on macOS and Linux.</p>
 
 <p align="center">
-  <a href="#install"><img src="https://img.shields.io/badge/platform-macOS-111827?style=flat-square" alt="macOS" /></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-111827?style=flat-square" alt="macOS and Linux" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/built_with-Rust-orange?style=flat-square" alt="Rust" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -32,9 +32,9 @@
 curl -fsSL https://raw.githubusercontent.com/cjraft/burrow/main/dist/install.sh | bash
 ```
 
-The installer downloads the Apple Silicon GitHub Release archive, installs `burrow`, and creates the shortest available launcher name. It prefers `bw`; if `bw` is already occupied by a command, alias, function, or builtin, it tries `burrow`, then `burrow-tui` instead. Set `BURROW_VERSION=v0.1.0` to install a specific release.
+The installer detects the operating system and architecture, downloads the matching GitHub Release archive, installs `burrow`, and creates the shortest available launcher name. It prefers `bw`; if `bw` is already occupied by a command, alias, function, or builtin, it tries `burrow`, then `burrow-tui` instead. Set `BURROW_VERSION=v0.1.0` to install a specific release.
 
-> Releases currently ship an Apple Silicon (arm64) binary only, as `burrow-macos-arm64.tar.gz`. On Intel Macs, build from source (see below). For a local package, unpack it and run `bash install.sh`.
+> Prebuilt releases currently support Apple Silicon macOS and x86_64 Linux. Intel Macs and Linux ARM machines can build from source.
 
 After installation:
 
@@ -74,16 +74,21 @@ If the installer says the directory is not in `PATH`, add the printed line to `~
 
 ## Requirements
 
-- macOS on Apple Silicon (arm64) for the prebuilt release; Intel Macs can build from source
+- macOS on Apple Silicon (arm64), or Linux on x86_64, for prebuilt releases
 - OpenSSH (`ssh`)
 - A working SSH host alias in `~/.ssh/config`; the app uses `BatchMode=yes`
 
 ## Configuration
 
-Configuration and daemon runtime files live under:
+Configuration and daemon runtime files live under the platform configuration directory:
 
 ```text
+# macOS
 ~/Library/Application Support/burrow/
+
+# Linux (or $XDG_CONFIG_HOME/burrow)
+~/.config/burrow/
+
 ├── tunnels.toml
 ├── daemon.sock
 └── daemon.pid
@@ -105,7 +110,7 @@ autostart = false
 ## Build from source
 
 ```bash
-brew install rust
+# Install Rust with rustup, or use your package manager.
 cargo build --release
 ./target/release/burrow
 ```
@@ -122,7 +127,8 @@ Build a distributable archive:
 # Stop all tunnels first by pressing Q in the app
 rm -f "$(command -v burrow 2>/dev/null || true)"
 rm -f "$HOME/.local/bin/bw" "$HOME/.local/bin/burrow" "$HOME/.local/bin/burrow-tui"
-rm -rf "$HOME/Library/Application Support/burrow"
+rm -rf "$HOME/Library/Application Support/burrow" # macOS
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/burrow" # Linux
 ```
 
 ## Security notes
@@ -131,7 +137,7 @@ rm -rf "$HOME/Library/Application Support/burrow"
 
 ## Contributing
 
-Issues and pull requests are welcome. Please include macOS version, architecture, Rust version, reproduction steps, and relevant SSH stderr when reporting a problem.
+Issues and pull requests are welcome. Please include operating system, architecture, Rust version, reproduction steps, and relevant SSH stderr when reporting a problem.
 
 ## License
 

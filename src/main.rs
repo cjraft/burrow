@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 
     // 预检：没有 ssh 就没法建隧道，早退并给出可读提示。
     if !ssh_available() {
-        eprintln!("找不到 `ssh` 命令，请确认已安装 OpenSSH（macOS 自带）。");
+        eprintln!("找不到 `ssh` 命令，请先安装 OpenSSH 客户端。");
         return ExitCode::FAILURE;
     }
 

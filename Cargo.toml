@@ -2,10 +2,10 @@
 name = "burrow"
 version = "0.1.0"
 edition = "2021"
-description = "TUI and daemon to manage SSH port-forwarding tunnels on macOS with keepalive and auto-reconnect"
+description = "TUI and daemon to manage SSH port-forwarding tunnels on macOS and Linux with keepalive and auto-reconnect"
 repository = "https://github.com/cjraft/burrow"
 license = "MIT"
-keywords = ["ssh", "tunnel", "port-forwarding", "tui", "macos"]
+keywords = ["ssh", "tunnel", "port-forwarding", "tui", "terminal"]
 categories = ["command-line-utilities", "network-programming"]
 
 [[bin]]
@@ -20,6 +20,7 @@ serde_json = "1"
 toml = "0.8"
 anyhow = "1"
 directories = "5"
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

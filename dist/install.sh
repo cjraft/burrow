@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# burrow installer for macOS (Apple Silicon / Intel)
+# burrow installer for macOS and Linux
 set -euo pipefail
 
 REPO="${BURROW_REPO:-cjraft/burrow}"
@@ -15,14 +15,15 @@ if [[ -z "$PREFIX" ]]; then
 fi
 mkdir -p "$PREFIX"
 
+os="$(uname -s)"
 arch="$(uname -m)"
-case "$arch" in
-  arm64) asset="burrow-macos-arm64.tar.gz" ;;
-  x86_64)
-    echo "当前 Release 只提供 Apple Silicon (arm64) 版本，未发布 Intel (x86_64) 二进制。" >&2
-    echo "请从源码构建：brew install rust && cargo build --release" >&2
+case "$os:$arch" in
+  Darwin:arm64) asset="burrow-macos-arm64.tar.gz" ;;
+  Linux:x86_64|Linux:amd64) asset="burrow-linux-x86_64.tar.gz" ;;
+  *)
+    echo "当前没有适用于 $os/$arch 的预编译版本。" >&2
+    echo "请安装 Rust 后从源码构建：cargo build --release" >&2
     exit 1 ;;
-  *) echo "不支持的 macOS 架构：$arch" >&2; exit 1 ;;
 esac
 
 stage=""
@@ -46,7 +47,9 @@ else
 fi
 
 install -m 0755 "$bin" "$PREFIX/burrow"
-xattr -dr com.apple.quarantine "$PREFIX/burrow" 2>/dev/null || true
+if [[ "$os" == "Darwin" ]]; then
+  xattr -dr com.apple.quarantine "$PREFIX/burrow" 2>/dev/null || true
+fi
 
 # Prefer `bw`, but never shadow an existing command, alias, function or builtin.
 command_name=""
@@ -69,4 +72,4 @@ fi
 echo "✓ 已安装：$PREFIX/burrow"
 echo "✓ 启动命令：$command_name"
 case ":$PATH:" in *":$PREFIX:"*) ;; *) echo "⚠ 请将 $PREFIX 加入 PATH：export PATH=\"$PREFIX:\$PATH\"" ;; esac
-if ! command -v ssh >/dev/null 2>&1; then echo "⚠ 未找到 ssh；macOS 通常自带 OpenSSH。"; fi
+if ! command -v ssh >/dev/null 2>&1; then echo "⚠ 未找到 ssh，请先安装 OpenSSH 客户端。"; fi

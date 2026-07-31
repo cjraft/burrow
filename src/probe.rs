@@ -86,41 +86,17 @@ fn parse_managed_line(line: &str) -> Option<ManagedProc> {
 #[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
     // SAFETY: signal 0 只做权限/存在性检查，不投递信号。
-    let ret = unsafe { libc_kill(pid as i32, 0) };
+    let ret = unsafe { libc::kill(pid as libc::pid_t, 0) };
     if ret == 0 {
         return true;
     }
     // errno == EPERM 说明进程存在但无权限（仍算存活）；ESRCH 才是不存在。
-    matches!(errno(), EPERM)
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(not(unix))]
 pub fn pid_alive(_pid: u32) -> bool {
     false
-}
-
-// ---- 极简 libc 绑定：只用到 kill 与 errno，避免额外依赖 ----
-
-#[cfg(unix)]
-const EPERM: i32 = 1;
-
-#[cfg(unix)]
-extern "C" {
-    #[link_name = "kill"]
-    fn c_kill(pid: i32, sig: i32) -> i32;
-    #[link_name = "__error"]
-    fn c_error_location() -> *mut i32; // macOS/BSD 上的 errno 位置
-}
-
-#[cfg(unix)]
-unsafe fn libc_kill(pid: i32, sig: i32) -> i32 {
-    c_kill(pid, sig)
-}
-
-#[cfg(unix)]
-fn errno() -> i32 {
-    // SAFETY: __error 返回本线程 errno 的指针，读取有效。
-    unsafe { *c_error_location() }
 }
 
 #[cfg(test)]

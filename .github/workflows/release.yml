@@ -1,7 +1,7 @@
 name: Release
 
 # 版本号驱动的自动发版：push / merge 到 main 时读取 Cargo.toml 的 version，
-# 若对应的 v<version> tag 尚不存在，则自动打 tag 并构建双架构 Release。
+# 若对应的 v<version> tag 尚不存在，则构建各平台 Release。
 # 想发版 = 在 Cargo.toml 里 bump version 后 push；版本没变则自动跳过。
 on:
   push:
@@ -35,7 +35,14 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.should_release == 'true'
-    runs-on: macos-14
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            platform: macos-arm64
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -44,7 +51,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          stage="burrow-macos-arm64"
+          stage="burrow-${{ matrix.platform }}"
           mkdir "$stage"
           cp target/release/burrow "$stage/"
           cp dist/install.sh dist/README.txt "$stage/"
@@ -52,8 +59,8 @@ jobs:
           tar -czf "$stage.tar.gz" "$stage"
       - uses: actions/upload-artifact@v4
         with:
-          name: burrow-macos-arm64
-          path: burrow-macos-arm64.tar.gz
+          name: burrow-${{ matrix.platform }}
+          path: burrow-${{ matrix.platform }}.tar.gz
 
   release:
     needs: [check, build]
