@@ -1,6 +1,6 @@
 [package]
 name = "burrow"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "TUI and daemon to manage SSH port-forwarding tunnels on macOS and Linux with keepalive and auto-reconnect"
 repository = "https://github.com/cjraft/burrow"
