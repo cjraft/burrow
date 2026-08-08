@@ -22,6 +22,13 @@ const POLL: Duration = Duration::from_millis(200);
 
 /// daemon 主入口（`burrow --daemon` 时调用）。
 pub fn run() -> Result<()> {
+    // 一行启动标记（写进 stderr → daemon.log），把不同次启动分隔开，便于排查。
+    eprintln!(
+        "--- burrow daemon 启动 pid={} t={}s ---",
+        std::process::id(),
+        epoch_secs()
+    );
+
     let sock = ipc::socket_path()?;
 
     // 单例判定：能连上旧 socket 说明已有活 daemon → 让位退出。
@@ -130,4 +137,12 @@ fn cleanup(sock: &std::path::Path) {
     if let Ok(pidp) = ipc::pid_path() {
         let _ = std::fs::remove_file(pidp);
     }
+}
+
+/// 当前 Unix 时间戳（秒），仅用于日志里区分不同次的 daemon 启动。
+fn epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }

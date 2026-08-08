@@ -26,13 +26,21 @@ pub fn ensure_daemon() -> Result<()> {
         wait_for_daemon_exit();
     }
 
-    // 拉起 daemon：脱离本进程（独立进程组 + 丢弃标准流），TUI 退出不影响它。
+    // 拉起 daemon：脱离本进程（独立进程组 + 丢弃 stdin/stdout）。stderr 不丢弃，
+    // 重定向到日志文件 —— 启动失败（bind socket / 加载配置报错等）时留下线索，
+    // 不至于只剩下面那句笼统的「启动超时」。TUI 退出不影响 daemon。
     let exe = std::env::current_exe().context("获取自身可执行路径失败")?;
+    let log_path = ipc::log_path()?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .with_context(|| format!("打开 daemon 日志失败: {}", log_path.display()))?;
     Command::new(exe)
         .arg("--daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(log))
         .process_group(0)
         .spawn()
         .context("拉起 daemon 失败")?;
@@ -45,7 +53,10 @@ pub fn ensure_daemon() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err(anyhow!("daemon 启动超时（5s 内未就绪）"))
+    Err(anyhow!(
+        "daemon 启动超时（5s 内未就绪）；详见日志 {}",
+        log_path.display()
+    ))
 }
 
 /// 发一个请求、收一个响应。

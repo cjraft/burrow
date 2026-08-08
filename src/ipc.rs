@@ -24,6 +24,13 @@ pub fn pid_path() -> Result<PathBuf> {
     Ok(config::config_dir()?.join("daemon.pid"))
 }
 
+/// daemon 的日志文件 `<config_dir>/daemon.log`。拉起 daemon 时把它的 stderr
+/// 重定向到这里，启动失败（bind socket / 加载配置报错等）时能留下线索，
+/// 而不是丢进 /dev/null、只剩客户端一句笼统的「启动超时」。
+pub fn log_path() -> Result<PathBuf> {
+    Ok(config::config_dir()?.join("daemon.log"))
+}
+
 /// 客户端 → daemon 的请求。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Request {
