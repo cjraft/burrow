@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, TunnelConfig};
 
-/// 客户端与 daemon 的协议版本。协议或配置加载语义变化时递增，客户端会无损
-/// 重启旧 daemon（不停止 SSH 隧道），避免开发/升级后继续连接旧的内存状态。
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 协议、连接处理或配置加载语义变化时递增；客户端会切换到新 daemon 并保留 SSH 隧道。
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// socket 路径 `<config_dir>/daemon.sock`。
 pub fn socket_path() -> Result<PathBuf> {

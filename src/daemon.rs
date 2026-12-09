@@ -19,6 +19,8 @@ use crate::manager::Manager;
 const TICK: Duration = Duration::from_millis(500);
 /// listener 轮询超时（够短以保证 tick 及时、够长以免空转）。
 const POLL: Duration = Duration::from_millis(200);
+/// 客户端迟迟不读或不写时，让 daemon 能回到保活循环。
+const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// daemon 主入口（`burrow --daemon` 时调用）。
 pub fn run() -> Result<()> {
@@ -84,16 +86,19 @@ pub fn run() -> Result<()> {
 }
 
 /// 处理一个客户端连接（一问一答）。返回 true 表示收到 Shutdown、daemon 应退出。
-fn handle_client(stream: UnixStream, mgr: &mut Manager) -> bool {
-    // 单次交互设一个读超时，避免坏客户端把 daemon 卡住。
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut writer = match stream.try_clone() {
-        Ok(w) => w,
-        Err(_) => return false,
-    };
-    let mut reader = BufReader::new(stream);
+fn handle_client(mut stream: UnixStream, mgr: &mut Manager) -> bool {
+    // macOS 的 accept 会继承 listener 的非阻塞模式。只有 accept 需要轮询；
+    // 已连接的流要等客户端腾出空间，否则较大的快照会在缓冲区满时写到一半。
+    if let Err(e) = stream
+        .set_nonblocking(false)
+        .and_then(|_| stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT)))
+        .and_then(|_| stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT)))
+    {
+        eprintln!("设置 IPC 连接失败: {e}");
+        return false;
+    }
 
-    let req: Request = match ipc::read_msg(&mut reader) {
+    let req: Request = match ipc::read_msg(&mut BufReader::new(&stream)) {
         Ok(r) => r,
         Err(_) => return false, // 读不到完整请求，放弃这个连接
     };
@@ -119,7 +124,9 @@ fn handle_client(stream: UnixStream, mgr: &mut Manager) -> bool {
         }
     };
 
-    let _ = ipc::write_msg(&mut writer, &resp);
+    if let Err(e) = ipc::write_msg(&mut stream, &resp) {
+        eprintln!("发送 IPC 响应失败: {e:#}");
+    }
     shutdown
 }
 
@@ -145,4 +152,45 @@ fn epoch_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::TunnelConfig, tunnel::Tunnel};
+
+    #[test]
+    fn large_snapshot_delivers_full_log_tail() {
+        let tunnel = Tunnel::new(TunnelConfig {
+            name: "report".into(),
+            ssh_host: "workspace".into(),
+            local_port: 8765,
+            remote_host: "127.0.0.1".into(),
+            remote_port: 8765,
+            keepalive: false,
+            autostart: false,
+        });
+        let logs: Vec<_> = (0..50)
+            .map(|i| format!("{i}: {}", "forwarded connection ".repeat(64)))
+            .collect();
+        tunnel.log.lock().unwrap().extend(logs.iter().cloned());
+        let mut mgr = Manager {
+            tunnels: vec![tunnel],
+        };
+
+        let (server, mut client) = UnixStream::pair().unwrap();
+        // 在所有平台上模拟 macOS accept 返回的连接；快照超过 64 KiB。
+        server.set_nonblocking(true).unwrap();
+        client.set_read_timeout(Some(CLIENT_IO_TIMEOUT)).unwrap();
+        ipc::write_msg(&mut client, &Request::Snapshot).unwrap();
+        let handler = std::thread::spawn(move || handle_client(server, &mut mgr));
+
+        let response: Response = ipc::read_msg(&mut BufReader::new(client)).unwrap();
+        let Response::Snapshot(rows) = response else {
+            panic!("应返回隧道快照")
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].log_tail, logs);
+        assert!(!handler.join().unwrap());
+    }
 }
